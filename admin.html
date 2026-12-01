@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -96,11 +95,19 @@ tr:hover td{background:#fafcff}
 .report-grid{display:flex;gap:10px;flex-wrap:wrap;padding:17px}
 .message{position:fixed;right:20px;bottom:20px;z-index:100;background:#123d70;color:white;padding:13px 18px;border-radius:9px;box-shadow:var(--shadow);max-width:90%}
 .message.error-msg{background:#b91c1c}
+
+/* ===== Multi item (Exporter Claim) ===== */
+.item-card{grid-column:1/-1;border:1px solid var(--border);border-radius:10px;padding:14px;margin-bottom:14px;background:#f8fafc}
+.item-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;font-weight:700;color:var(--primary)}
+.item-head .btn{padding:6px 10px}
+.item-grid{display:grid;grid-template-columns:1fr 1fr;gap:0 16px}
+.section-label{grid-column:1/-1;font-weight:800;color:var(--primary);margin:4px 0 12px;padding-bottom:6px;border-bottom:2px solid var(--border)}
+
 @media(max-width:850px){.stats{grid-template-columns:repeat(2,1fr)}.container{padding:15px}}
 @media(max-width:560px){
  .topbar{padding:12px}.top-left img{width:110px}.topbar h2{font-size:13px}
  .user-info span{display:none}.stats{gap:9px}.stat{padding:14px}
- .stat strong{font-size:23px}.form-grid,.details-grid{grid-template-columns:1fr}
+ .stat strong{font-size:23px}.form-grid,.details-grid,.item-grid{grid-template-columns:1fr}
  .full,.detail-full{grid-column:auto}.container{padding:12px}
  .page-title h1{font-size:19px}.login-card{padding:24px}
  .modal-backdrop{padding:7px}.modal{max-height:96vh}
@@ -298,6 +305,9 @@ const EXPORTER_FIELDS=[
  {key:'Complain_Reason',label:'Claim / Complaint Reason',type:'textarea',full:true}
 ];
 
+/* Exporter Claim এ যেগুলো সব আইটেমে কমন */
+const EXPORTER_COMMON_KEYS=['Exporter_Info','Lc_Date','Lc_No'];
+
 let token=sessionStorage.getItem('modinaAdminToken')||'';
 let adminUsername=sessionStorage.getItem('modinaAdminUsername')||'';
 let products=[],exporters=[];
@@ -305,6 +315,7 @@ let currentTab='product';
 let editingId='';
 let currentPhotoData=null;
 let currentPhotoUrl='';
+let itemCounter=0;
 
 const $=id=>document.getElementById(id);
 
@@ -571,9 +582,115 @@ function hideModal(){
  $('formGrid').innerHTML='';
  currentPhotoData=null;
  currentPhotoUrl='';
+ itemCounter=0;
 }
 
+/* ---------- Generic input builder ---------- */
+function inputHtml(field,value,id){
+ const val=field.type==='date'?formatDateForInput(value):(value??'');
+ const full=field.full?'full':'';
+ if(field.type==='textarea'){
+  return `<div class="field ${full}">
+   <label>${escapeHtml(field.label)}</label>
+   <textarea id="${id}" ${field.required?'required':''}>${escapeHtml(val)}</textarea>
+  </div>`;
+ }
+ return `<div class="field ${full}">
+  <label>${escapeHtml(field.label)}</label>
+  <input id="${id}" type="${field.type}" value="${escapeHtml(val)}"
+   ${field.required?'required':''} ${field.step?`step="${field.step}"`:''}>
+ </div>`;
+}
+
+/* ---------- Exporter multi item form ---------- */
+function getItemFields(){
+ return EXPORTER_FIELDS.filter(f=>!EXPORTER_COMMON_KEYS.includes(f.key));
+}
+
+function buildExporterMultiForm(){
+ const common=EXPORTER_FIELDS.filter(f=>EXPORTER_COMMON_KEYS.includes(f.key));
+ $('formGrid').innerHTML=
+  `<div class="section-label">Common Information</div>`+
+  common.map(f=>inputHtml(f,'','field_'+f.key)).join('')+
+  `<div class="section-label">Items</div>
+   <div class="full" id="itemsWrap"></div>
+   <div class="full" style="margin-bottom:10px">
+    <button type="button" class="btn btn-success" onclick="addItemRow()">+ Add More</button>
+   </div>`;
+ itemCounter=0;
+ addItemRow();
+}
+
+function addItemRow(){
+ const n=++itemCounter;
+ const card=document.createElement('div');
+ card.className='item-card';
+ card.dataset.item=n;
+ card.innerHTML=`
+  <div class="item-head">
+   <span class="item-title">Item</span>
+   <button type="button" class="btn btn-danger" onclick="removeItemRow(this)">Remove</button>
+  </div>
+  <div class="item-grid">
+   ${getItemFields().map(f=>inputHtml(f,'',`item_${n}_${f.key}`)).join('')}
+  </div>`;
+ $('itemsWrap').appendChild(card);
+ renumberItems();
+ const first=card.querySelector('input,textarea');
+ if(first&&itemCounter>1)first.focus();
+}
+
+function removeItemRow(btn){
+ btn.closest('.item-card').remove();
+ renumberItems();
+}
+
+function renumberItems(){
+ const cards=document.querySelectorAll('#itemsWrap .item-card');
+ cards.forEach((card,i)=>{
+  card.querySelector('.item-title').textContent='Item '+(i+1);
+  card.querySelector('.item-head .btn').classList.toggle('hidden',cards.length===1);
+ });
+}
+
+async function saveMultipleExporterItems(){
+ const common={};
+ EXPORTER_COMMON_KEYS.forEach(k=>common[k]=$('field_'+k).value.trim());
+
+ const itemFields=getItemFields();
+ const cards=[...document.querySelectorAll('#itemsWrap .item-card')];
+ const rows=cards.map(card=>{
+  const n=card.dataset.item;
+  const fields={...common};
+  itemFields.forEach(f=>fields[f.key]=$(`item_${n}_${f.key}`).value.trim());
+  const hasData=itemFields.some(f=>fields[f.key]);
+  return {card,fields,hasData};
+ }).filter(r=>r.hasData);
+
+ if(!rows.length)throw new Error('কমপক্ষে একটি আইটেমের তথ্য দিন।');
+
+ let saved=0;
+ for(const r of rows){
+  try{
+   await apiPost('saveComplaint',{
+    token,
+    payload:JSON.stringify({type:'exporter',fields:r.fields})
+   });
+   saved++;
+   r.card.remove(); // সেভ হওয়া আইটেম সরে যাবে, retry করলে duplicate হবে না
+  }catch(e){
+   renumberItems();
+   await loadDashboard();
+   throw new Error(`${saved} টি আইটেম সেভ হয়েছে। বাকিগুলোতে সমস্যা: ${e.message}`);
+  }
+ }
+ return saved;
+}
+
+/* ---------- Main form builder ---------- */
 function buildForm(record){
+ if(currentTab==='exporter'&&!editingId){buildExporterMultiForm();return;}
+
  $('formGrid').innerHTML=getFields().map(field=>{
   const value=record[field.key]??'';
   const full=field.full?'full':'';
@@ -588,20 +705,7 @@ function buildForm(record){
    </div>`;
   }
 
-  if(field.type==='textarea'){
-   return `<div class="field ${full}">
-    <label>${escapeHtml(field.label)}</label>
-    <textarea id="field_${field.key}" ${field.required?'required':''}>${escapeHtml(value)}</textarea>
-   </div>`;
-  }
-
-  const val=field.type==='date'?formatDateForInput(value):value;
-
-  return `<div class="field ${full}">
-   <label>${escapeHtml(field.label)}</label>
-   <input id="field_${field.key}" type="${field.type}" value="${escapeHtml(val)}"
-    ${field.required?'required':''} ${field.step?`step="${field.step}"`:''}>
-  </div>`;
+  return inputHtml(field,value,'field_'+field.key);
  }).join('');
 
  const photoInput=$('field_Photo');
@@ -700,6 +804,15 @@ $('recordForm').addEventListener('submit',async event=>{
  btn.textContent='Saving...';
 
  try{
+  /* নতুন Exporter Claim: একাধিক আইটেম */
+  if(currentTab==='exporter'&&!editingId){
+   const count=await saveMultipleExporterItems();
+   showMessage(count+' টি আইটেম সফলভাবে সেভ হয়েছে।');
+   hideModal();
+   await loadDashboard();
+   return;
+  }
+
   const fields={};
   getFields().forEach(field=>{
    if(field.type==='photo')return;
@@ -711,12 +824,11 @@ $('recordForm').addEventListener('submit',async event=>{
   if(editingId)payload.id=editingId;
   if(currentTab==='product'&&currentPhotoData)payload.photo=currentPhotoData;
 
-  const result=await apiPost('saveComplaint',{
+  await apiPost('saveComplaint',{
    token,
    payload:JSON.stringify(payload)
   });
 
-  const data=result.data||result;
   showMessage(editingId?'Record updated successfully.':'Record saved successfully.');
   hideModal();
   await loadDashboard();
