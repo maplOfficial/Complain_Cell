@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -196,7 +195,7 @@
     table {
       width: 100%;
       border-collapse: collapse;
-      min-width: 1250px;
+      min-width: 1400px;
     }
 
     th, td {
@@ -222,6 +221,30 @@
       color: var(--secondary);
       font-weight: 700;
       white-space: nowrap;
+    }
+
+    .view-btn {
+      display: inline-block;
+      text-decoration: none;
+      white-space: nowrap;
+      background: var(--secondary);
+      color: #fff;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 12px;
+      border-radius: 7px;
+    }
+
+    .view-btn:hover { background: #065f42; }
+
+    .match-badge {
+      display: inline-block;
+      margin-left: 4px;
+      background: #fff;
+      color: var(--secondary);
+      border-radius: 10px;
+      padding: 0 6px;
+      font-size: 11px;
     }
 
     .empty {
@@ -375,12 +398,13 @@
             <th>Claim Qty</th>
             <th>Unit Price</th>
             <th>Complaint Reason</th>
+            <th>Action</th>
           </tr>
         </thead>
 
         <tbody id="exporterTable">
           <tr>
-            <td colspan="12" class="empty">Loading exporter claims...</td>
+            <td colspan="13" class="empty">Loading exporter claims...</td>
           </tr>
         </tbody>
       </table>
@@ -405,6 +429,7 @@
     "https://script.google.com/macros/s/AKfycbz12ODreGg5NHskvG9Rm9rzDGn1dIhUHQSoYR8xN5f4SZG0GLkUS4Gxrlzz0InXvoGu/exec";
 
   let allExporters = [];
+  let groupCounts = {};
 
   document.getElementById("year").textContent =
     new Date().getFullYear();
@@ -445,6 +470,12 @@
     });
   }
 
+  // LC Date + LC No মিলিয়ে গ্রুপ কী তৈরি (details পেজেও একই নিয়ম)
+  function lcKey(item) {
+    return normalize(getField(item, "Lc_No")) + "|" +
+           formatDate(getField(item, "Lc_Date"));
+  }
+
   function loadExporters() {
     const status = document.getElementById("statusMessage");
     const table = document.getElementById("exporterTable");
@@ -453,7 +484,7 @@
     status.textContent = "Loading exporter claims...";
 
     table.innerHTML =
-      '<tr><td colspan="12" class="empty">Loading...</td></tr>';
+      '<tr><td colspan="13" class="empty">Loading...</td></tr>';
 
     const callbackName =
       "exporterCallback_" + Date.now();
@@ -474,7 +505,7 @@
         "Server response timed out. Please refresh and try again.";
 
       table.innerHTML =
-        '<tr><td colspan="12" class="empty">Unable to load data.</td></tr>';
+        '<tr><td colspan="13" class="empty">Unable to load data.</td></tr>';
     }, 20000);
 
     window[callbackName] = function(response) {
@@ -491,7 +522,7 @@
           response?.message || "Unable to load exporter claims.";
 
         table.innerHTML =
-          '<tr><td colspan="12" class="empty">No data available.</td></tr>';
+          '<tr><td colspan="13" class="empty">No data available.</td></tr>';
         return;
       }
 
@@ -503,11 +534,17 @@
           "API response format is incorrect. Check Code.gs.";
 
         table.innerHTML =
-          '<tr><td colspan="12" class="empty">Invalid data format.</td></tr>';
+          '<tr><td colspan="13" class="empty">Invalid data format.</td></tr>';
         return;
       }
 
       allExporters = exporters;
+
+      groupCounts = {};
+      allExporters.forEach(function(item) {
+        const key = lcKey(item);
+        groupCounts[key] = (groupCounts[key] || 0) + 1;
+      });
 
       updateStatistics();
       renderExporters(allExporters);
@@ -530,7 +567,7 @@
         "Connection failed. Check your Apps Script deployment.";
 
       table.innerHTML =
-        '<tr><td colspan="12" class="empty">Connection error.</td></tr>';
+        '<tr><td colspan="13" class="empty">Connection error.</td></tr>';
     };
 
     script.src =
@@ -575,14 +612,18 @@
 
     if (!exporters.length) {
       table.innerHTML =
-        '<tr><td colspan="12" class="empty">No exporter claims found.</td></tr>';
+        '<tr><td colspan="13" class="empty">No exporter claims found.</td></tr>';
       return;
     }
 
     table.innerHTML = exporters.map(function(item) {
+      const autoId = getField(item, "Auto_ID");
+      const count = groupCounts[lcKey(item)] || 1;
+      const link = "exporter-details.html?id=" + encodeURIComponent(autoId);
+
       return `
         <tr>
-          <td class="id">${escapeHTML(getField(item, "Auto_ID"))}</td>
+          <td class="id">${escapeHTML(autoId)}</td>
           <td><strong>${escapeHTML(getField(item, "Exporter_Info"))}</strong></td>
           <td>${escapeHTML(formatDate(getField(item, "Lc_Date")))}</td>
           <td>${escapeHTML(getField(item, "Lc_No"))}</td>
@@ -594,6 +635,11 @@
           <td>${escapeHTML(getField(item, "Claim_Qty"))}</td>
           <td>${escapeHTML(getField(item, "Unit_Price"))}</td>
           <td>${escapeHTML(getField(item, "Complain_Reason"))}</td>
+          <td>
+            <a class="view-btn" href="${link}">
+              View Details${count > 1 ? '<span class="match-badge">' + count + '</span>' : ''}
+            </a>
+          </td>
         </tr>
       `;
     }).join("");
